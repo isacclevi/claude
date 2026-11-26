@@ -95,11 +95,18 @@ function credencial(arquivo, variavel) {
 // --- coleta ----------------------------------------------------------------
 // Uma entrada por arquivo de raw/. `data: false` pede uma linha por entidade em
 // vez de uma por dia — é assim que vem a lista de criativos.
-/** Maior data já presente nas séries diárias guardadas. */
-function ultimaDataGravada() {
+/** Maior data já guardada para UMA série — só os arquivos daquele prefixo.
+ *
+ *  Olhar todas as séries juntas foi um erro que custou uma rodada: em
+ *  2026-11-26 a tentativa anterior morreu depois de gravar as campanhas até
+ *  26/11 e antes de tocar nos anúncios. O máximo entre os dois arquivos deu
+ *  26/11, a janela encolheu para o padrão curto, e a série de anúncios teria
+ *  ficado com 27 dias de buraco — invisível, porque o total continuaria
+ *  plausível. Cada série responde pela sua própria história. */
+function ultimaDataGravada(prefixo) {
   let maior = null
   for (const nome of readdirSync(RAW)) {
-    if (!/^(ad_daily|campaign_daily).*\.json$/.test(nome)) continue
+    if (!nome.startsWith(prefixo)) continue
     const payload = JSON.parse(readFileSync(join(RAW, nome), 'utf8'))
     const linhas = Object.values(payload).find((v) => Array.isArray(v)) || []
     for (const l of linhas) {
@@ -110,19 +117,17 @@ function ultimaDataGravada() {
   return maior
 }
 
-/** A janela normal é curta, mas ela pressupõe que a rodada de ontem aconteceu.
- *  Se a rotina ficou dias parada — Actions falhando, container reciclado — a
- *  janela curta pularia os dias do meio e o buraco passaria despercebido, já
- *  que o dashboard continuaria mostrando um total plausível. Então o início
- *  recua até um dia antes do último que já temos, sempre com sobreposição. */
-function inicioDaJanela() {
+/** A janela normal é curta, mas ela pressupõe que a rodada de ontem
+ *  aconteceu. Se esta série ficou dias parada, o início recua até um dia antes
+ *  do último que ela já tem, sempre com sobreposição. */
+function inicioDaJanela(prefixo) {
   const curta = dia(-JANELA_DIAS)
-  const ultima = ultimaDataGravada()
+  const ultima = ultimaDataGravada(prefixo)
   if (!ultima) return PRIMEIRA_ENTREGA
   const anterior = new Date(Date.parse(`${ultima}T00:00:00Z`) - 86400000).toISOString().slice(0, 10)
   const escolhida = anterior < curta ? anterior : curta
   if (escolhida < curta) {
-    log(`  última data guardada: ${ultima} — janela alargada para começar em ${escolhida}`)
+    log(`  ${prefixo}: última data guardada ${ultima} — janela começa em ${escolhida}`)
   }
   return escolhida
 }
@@ -134,7 +139,6 @@ function extracoes() {
    *  O preço: o engajamento de um post com mais de 45 dias fica no valor da
    *  última rodada que o viu. Para refazer tudo: JANELA_MEDIA=183. */
   const janelaMedia = Number(process.env.JANELA_MEDIA || 45)
-  const desde = inicioDaJanela()
   const hoje = dia(0)
   return [
     {
@@ -142,7 +146,7 @@ function extracoes() {
       chave: (r) => `${r.date}|${r.campaign_id}`,
       connector: 'facebook',
       conta: CONTA_ADS,
-      de: desde,
+      de: inicioDaJanela('campaign_daily'),
       ate: hoje,
       fields: ['date', 'account_id', 'campaign', 'campaign_id', 'campaign_objective',
         'campaign_effective_status', 'campaign_daily_budget', 'campaign_start_time',
@@ -154,7 +158,7 @@ function extracoes() {
       chave: (r) => `${r.date}|${r.ad_id}`,
       connector: 'facebook',
       conta: CONTA_ADS,
-      de: desde,
+      de: inicioDaJanela('ad_daily'),
       ate: hoje,
       fields: ['date', 'account_id', 'ad_id', 'ad_name', 'effective_status', 'campaign',
         'campaign_id', 'adset_name', 'creative_id', 'ad_created_time', 'spend',
@@ -176,7 +180,7 @@ function extracoes() {
       fatia: 3,
       connector: 'facebook',
       conta: CONTA_ADS,
-      de: desde,
+      de: inicioDaJanela('ad_daily'),
       ate: hoje,
       fields: ['ad_id', 'account_id', 'creative_id', 'body', 'thumbnail_url',
         'instagram_permalink_url', 'effective_instagram_media__media_type'],
