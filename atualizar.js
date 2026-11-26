@@ -174,10 +174,10 @@ function extracoes() {
       // Esta é a consulta mais cara de todas: sem `date` nos campos, a origem
       // devolve uma linha por anúncio do workspace com o texto completo de
       // cada um. Ela aceita o recorte de datas do mesmo jeito, então também
-      // vai fatiada — foi o que sobrou estourando o limite de conexão depois
-      // que campanhas e anúncios passaram a ser fatiados.
-      chave: (r) => r.ad_id,
-      fatia: 3,
+      // Não entra na quebra adaptativa: partir por data não reduz o trabalho
+      // dela, porque a varredura é do workspace e não do intervalo. Em
+      // 2026-11-26 a quebra desceu até um único dia e falhou igual, gastando
+      // 25 minutos para desistir. Uma tentativa, e segue.
       connector: 'facebook',
       conta: CONTA_ADS,
       de: inicioDaJanela('ad_daily'),
@@ -420,12 +420,28 @@ async function puxarComQuebra(extracao, de, ate, profundidade = 0) {
     const meio = new Date(
       (Date.parse(`${de}T00:00:00Z`) + Date.parse(`${ate}T00:00:00Z`)) / 2,
     ).toISOString().slice(0, 10)
-    log(`    ${de}..${ate} não passou (${erro.message.slice(0, 40)}) — partindo em ${de}..${meio} e ${meio}..${ate}`)
-    const esquerda = await puxarComQuebra(extracao, de, meio, profundidade + 1)
     const seguinte = new Date(Date.parse(`${meio}T00:00:00Z`) + 86400000).toISOString().slice(0, 10)
+    log(`    ${de}..${ate} não passou (${erro.message.slice(0, 40)}) — partindo em ${de}..${meio} e ${seguinte}..${ate}`)
+    const esquerda = await puxarComQuebra(extracao, de, meio, profundidade + 1)
     if (seguinte > ate) return esquerda
     const direita = await puxarComQuebra(extracao, seguinte, ate, profundidade + 1)
     return [...esquerda, ...direita]
+  }
+}
+
+/** O que já está gravado no arquivo de destino, para a coleta somar em vez de
+ *  substituir. Sem isto, uma rodada de janela curta no mesmo dia em que outra
+ *  já gravou uma janela longa apaga o trecho antigo: em 2026-11-26 as 59 linhas
+ *  de campanha e as 174 de anúncio que cobriam 29/10..26/11 viraram 12 e 36,
+ *  abrindo um buraco de três semanas que o total ainda disfarçava. */
+function jaGravadas(arquivo) {
+  const caminho = join(RAW, arquivo)
+  if (!existsSync(caminho)) return []
+  try {
+    const corpo = JSON.parse(readFileSync(caminho, 'utf8'))
+    return Object.values(corpo).find((v) => Array.isArray(v)) || []
+  } catch {
+    return []
   }
 }
 
@@ -436,10 +452,15 @@ async function coletarUma(extracao) {
       // Fatiado: várias requisições curtas no lugar de uma longa, unidas aqui.
       const pedacos = fatias(extracao.de, extracao.ate, extracao.fatia || FATIA_DIAS)
       const vistos = new Map()
+      // O que já está no arquivo entra primeiro: a linha nova da mesma chave
+      // sobrepõe (número mais fresco), e o que a janela não alcança sobrevive.
+      for (const r of jaGravadas(extracao.arquivo)) vistos.set(extracao.chave(r), r)
+      const antes = vistos.size
       for (const pedaco of pedacos) {
         const parte = await puxarComQuebra(extracao, pedaco.de, pedaco.ate)
         for (const r of parte) vistos.set(extracao.chave(r), r)
       }
+      if (antes) log(`    ${antes} linha(s) já no arquivo preservada(s)`)
       linhas = [...vistos.values()]
     } else {
       linhas = await puxar(extracao)
