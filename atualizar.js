@@ -398,6 +398,33 @@ async function coletar() {
   podar()
 }
 
+/** A velocidade da origem varia muito de um dia para o outro: as mesmas
+ *  consultas que saíram em segundos em 2026-10-30 levaram 5 minutos em
+ *  2026-11-26, batendo no corte de conexão. Fatia fixa não cobre essa
+ *  variação — ou é lenta todo dia, ou quebra no dia ruim. Então: tenta o
+ *  intervalo; se cair por tempo, parte no meio e tenta as metades. Cada
+ *  tentativa pede menos, até passar. */
+async function puxarComQuebra(extracao, de, ate, profundidade = 0) {
+  try {
+    const parte = await puxar({ ...extracao, de, ate }, profundidade ? 1 : 2)
+    log(`    ${de}..${ate}: ${parte.length} linhas`)
+    return parte
+  } catch (erro) {
+    const umDia = de === ate
+    const definitivo = /API key|nenhuma linha da conta|sem account_id|nenhuma lista/i.test(erro.message)
+    if (umDia || definitivo || profundidade > 4) throw erro
+    const meio = new Date(
+      (Date.parse(`${de}T00:00:00Z`) + Date.parse(`${ate}T00:00:00Z`)) / 2,
+    ).toISOString().slice(0, 10)
+    log(`    ${de}..${ate} não passou (${erro.message.slice(0, 40)}) — partindo em ${de}..${meio} e ${meio}..${ate}`)
+    const esquerda = await puxarComQuebra(extracao, de, meio, profundidade + 1)
+    const seguinte = new Date(Date.parse(`${meio}T00:00:00Z`) + 86400000).toISOString().slice(0, 10)
+    if (seguinte > ate) return esquerda
+    const direita = await puxarComQuebra(extracao, seguinte, ate, profundidade + 1)
+    return [...esquerda, ...direita]
+  }
+}
+
 async function coletarUma(extracao) {
   {
     let linhas
@@ -406,9 +433,8 @@ async function coletarUma(extracao) {
       const pedacos = fatias(extracao.de, extracao.ate, extracao.fatia || FATIA_DIAS)
       const vistos = new Map()
       for (const pedaco of pedacos) {
-        const parte = await puxar({ ...extracao, ...pedaco })
+        const parte = await puxarComQuebra(extracao, pedaco.de, pedaco.ate)
         for (const r of parte) vistos.set(extracao.chave(r), r)
-        if (pedacos.length > 1) log(`    ${pedaco.de}..${pedaco.ate}: ${parte.length} linhas`)
       }
       linhas = [...vistos.values()]
     } else {
