@@ -377,13 +377,16 @@ function criativosNaSerie() {
 async function coletar() {
   mkdirSync(RAW, { recursive: true })
   for (const extracao of extracoes()) {
-    // A consulta de criativos não leva `date`, então a origem agrega TODO
-    // anúncio do workspace com o texto completo de cada um — pesada o
-    // bastante para derrubar a rodada por tempo. E ela quase nunca muda:
-    // só vale pagar esse custo quando aparece criativo que ainda não temos.
+    // A consulta de criativos não leva `date`, então a origem agrega uma linha
+    // por anúncio com o texto completo de cada um: é a mais lenta das seis,
+    // cerca de 46s. E ela quase nunca muda, então só vale pagar esse custo
+    // quando aparece criativo que ainda não temos. CRIATIVOS=1 força, para
+    // reconferir texto e miniatura de todos sem esperar um anúncio novo.
     if (extracao.criativos) {
+      const forcado = process.env.CRIATIVOS === '1'
       const novos = [...criativosNaSerie()].filter((id) => !criativosConhecidos().has(id))
-      if (!novos.length) {
+      if (forcado) log('  criativos: CRIATIVOS=1, extração forçada')
+      if (!novos.length && !forcado) {
         log('  criativos: nada novo, extração dispensada')
         continue
       }
