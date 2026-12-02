@@ -3,8 +3,13 @@ name: Atualizar dashboard
 # 1x ao dia. 11:00 UTC = 08:00 em Fortaleza (-03:00, sem horário de verão).
 # workflow_dispatch deixa rodar na mão pelo botão "Run workflow".
 on:
-  schedule:
-    - cron: '0 9 * * *'   # 06:00 em Fortaleza e Sao Paulo (UTC-3, sem horario de verao)
+  # O agendamento saiu daqui. Quem acorda a atualizacao agora e o n8n, as 6h
+  # (America/Sao_Paulo), chamando POST /api/atualizar no proprio painel, como
+  # nos outros 43 paineis da casa. Este cron rodou 47 vezes e falhou 47, por
+  # falta dos segredos do repositorio, e deixa-lo ligado criaria um segundo
+  # atualizador diario concorrendo com o n8n.
+  # O disparo manual fica: serve para refazer o historico inteiro com
+  # JANELA_MEDIA=183, que o Worker nao faz.
   workflow_dispatch:
 
 concurrency:

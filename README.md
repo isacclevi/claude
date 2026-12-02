@@ -24,8 +24,10 @@ interface exige o `src/` de volta.
 
 ## Atualizar
 
-Uma linha, e ela faz o ciclo inteiro — coleta, ETL, build do dataset, deploy e
-conferência do que ficou no ar:
+A atualização diária é do Worker (veja **Uma vez por dia**). O script local
+continua aqui para trabalho manual — refazer histórico, conferir uma mudança
+antes de publicar — e faz o ciclo inteiro em uma linha: coleta, ETL, build do
+dataset, deploy e conferência do que ficou no ar.
 
 ```bash
 node atualizar.js
@@ -49,30 +51,72 @@ peças de pé para uma tarefa que são seis requisições HTTP.
 
 ## Uma vez por dia
 
-`.github/workflows/atualizar.yml` roda `node atualizar.js` todo dia às 11:00 UTC
-(08:00 em Fortaleza) e faz commit do que foi extraído. Precisa de três secrets
-no repositório — Settings · Secrets and variables · Actions:
+Quem acorda a atualização é o **n8n**, todo dia às 6h (America/Sao_Paulo),
+chamando `POST /api/atualizar` no próprio painel. É o mesmo desenho dos outros
+43 painéis da casa.
 
-| secret | o que é |
+| peça | onde |
 |---|---|
-| `WINDSOR_API_KEY` | chave da API do Windsor.ai |
-| `CLOUDFLARE_API_TOKEN` | token de deploy do Cloudflare Pages |
-| `CLOUDFLARE_ACCOUNT_ID` | id da conta Cloudflare |
+| workflow | `Dashboard Tainá Psiquiatra — atualização diária (6h)` (`w9fFdxfFNYX0xv9B`) |
+| atualizador | `site/_worker.js`, publicado com o Pages |
+| dados | KV `taina-psiquiatra-dados` (`09ad891e...`), binding `DADOS` |
+| chave do Windsor | segredo `WINDSOR_KEY` do projeto Pages, produção e preview |
 
-Roda na nuvem, então não depende de computador ligado. O commit das extrações
-não é zelo: é o que mantém o histórico da série de seguidores vivo.
+O Worker faz tudo que o par `atualizar.js` + ETL em Python fazia: puxa os
+últimos 30 dias do Windsor, troca esses dias no KV, mantém os anteriores
+congelados, monta o dataset e serve `data.js`. O painel não mudou uma linha —
+`index.html` continua lendo `<script src="data.js">`, e é o Worker que serve
+esse arquivo a partir do KV.
 
-## A armadilha do parâmetro `accounts`
+| rota | para quê |
+|---|---|
+| `POST /api/atualizar` | janela de 30 dias, trava de 30 min. É o que o n8n chama |
+| `POST /api/atualizar?full=1` | refaz desde 2026-03-12, ignorando a trava |
+| `GET /api/status` | último sync: quando, quantas linhas, quais erros |
+| `GET /api/dados` | o dataset em JSON |
+| `GET /data.js` | o dataset embrulhado para o `<script src>` do painel |
 
-A REST do Windsor **ignora** o parâmetro `accounts`. Uma chamada ao connector
-`instagram` devolve as 61 contas do workspace; ao `facebook`, as 56. Somar o que
-volta publicaria o resultado dos outros clientes da agência como se fosse o
-desta conta — em 2026-10-15, 2.960 seguidores no lugar de 381, e R$ 84.105,49
+**Travas:** janela vazia onde havia linhas aborta em vez de apagar; coluna nova
+refaz a aba desde o início; nos seguidores do Instagram a janela vai até ontem,
+e um zero em ontem fica de fora, porque às 6h o dia ainda não fechou.
+
+**A semente.** O KV nasceu vazio, e um sync de 30 dias teria perdido os 240 dias
+de histórico — a série do perfil de forma irrecuperável, porque a origem não
+devolve `follower_count` retroativo. Então `site/seed/*.json` carrega o que o
+pipeline antigo acumulou em `raw/`, e o Worker usa esses arquivos quando não
+encontra nada no KV. Depois do primeiro sync eles são só lastro; ficam como
+backup de origem.
+
+### O cron do Actions saiu
+
+`.github/workflows/atualizar.yml` tinha um cron diário que **falhou 47 vezes
+seguidas**, da primeira à última, por falta dos três secrets do repositório.
+Ninguém notou porque o painel continuava no ar com dados velhos. O cron foi
+removido em 2026-12-02; o disparo manual ficou, e serve para o que o Worker não
+faz: refazer o histórico inteiro com `JANELA_MEDIA=183`.
+
+Com o n8n no lugar, os secrets do repositório **não são mais necessários** para
+a atualização diária.
+
+## `select_accounts`, não `accounts`
+
+O filtro de conta da REST do Windsor é **`select_accounts`**. O parâmetro
+`accounts`, que este projeto usou até 2026-12-02, é **ignorado em silêncio**: a
+resposta vem com o workspace inteiro. Medido na troca, para dois dias de
+campanha, 128 linhas de 64 contas viraram 2 linhas de 1 conta.
+
+Era essa a origem de quase todo o sofrimento deste repositório. Cada consulta
+varria o workspace, estourava o limite de ~5 minutos de conexão e obrigou a
+fatiar intervalos, quebrar fatias no meio e buscar criativos pelo MCP do Meta.
+A consulta de criativos nunca completava — gastava 25 minutos para desistir.
+Com o parâmetro certo ela volta em menos de um segundo na janela de 30 dias, e
+o ciclo inteiro caiu de ~55 minutos para 66 segundos.
+
+O filtro por `account_id` no cliente **ficou**, nos dois atualizadores, como
+rede de segurança: se o parâmetro voltar a ser ignorado, a rodada falha com erro
+em vez de somar as contas dos outros clientes como se fossem desta. Já custou
+caro uma vez — em 2026-10-15, 2.960 seguidores no lugar de 381 e R$ 84.105,49
 no lugar de R$ 12,02.
-
-Por isso `account_id` é pedido em toda extração e o filtro é feito no cliente.
-Linha sem `account_id` derruba a rodada com erro, em vez de passar: um filtro
-que falha em silêncio é pior que nenhum.
 
 ## A janela de 30 dias
 

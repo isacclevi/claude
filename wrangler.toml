@@ -1,0 +1,19 @@
+# Projeto Cloudflare Pages do painel. O `site/_worker.js` precisa do binding do
+# KV, e binding de Pages só vem daqui ou do painel da Cloudflare — não existe
+# flag de linha de comando para ele.
+#
+# `padrao-novo` (preview) aponta para um KV separado de propósito: enquanto o
+# porte do ETL não é conferido contra os números no ar, a produção continua
+# servindo o data.js estático do deploy.
+name = "taina-psiquiatra"
+compatibility_date = "2026-11-01"
+pages_build_output_dir = "site"
+
+[[kv_namespaces]]
+binding = "DADOS"
+id = "09ad891e274e4355a3c3daf6298ed0b6"
+
+[env.preview]
+[[env.preview.kv_namespaces]]
+binding = "DADOS"
+id = "b8c6d24d3a8b4b0bbaec26b70d558d1d"
