@@ -4,7 +4,7 @@ name: Atualizar dashboard
 # workflow_dispatch deixa rodar na mão pelo botão "Run workflow".
 on:
   schedule:
-    - cron: '0 11 * * *'
+    - cron: '0 9 * * *'   # 06:00 em Fortaleza e Sao Paulo (UTC-3, sem horario de verao)
   workflow_dispatch:
 
 concurrency:

@@ -259,7 +259,14 @@ async function puxar(extracao, tentativas = 3) {
 async function puxarUmaVez({ connector, conta, de, ate, fields }) {
   const url = new URL(`${BASE}/${connector}`)
   url.searchParams.set('api_key', CHAVE)
-  url.searchParams.set('accounts', conta)
+  // `select_accounts` filtra no servidor; `accounts`, que este script usou até
+  // 2026-12-02, é ignorado em silêncio. Era essa a origem de quase todo o
+  // sofrimento aqui: cada consulta varria o workspace inteiro, estourava o
+  // limite de 5 minutos de conexão e obrigava a fatiar e filtrar no cliente.
+  // Medido na troca: campanhas de 2 dias caíram de 128 linhas/64 contas para
+  // 2 linhas/1 conta, e a consulta de criativos, que nunca completava, passou
+  // a voltar em 46s com os 81 criativos da conta.
+  url.searchParams.set('select_accounts', conta)
   url.searchParams.set('date_from', de)
   url.searchParams.set('date_to', ate)
   url.searchParams.set('fields', fields.join(','))
@@ -288,13 +295,13 @@ async function puxarUmaVez({ connector, conta, de, ate, fields }) {
   if (!Array.isArray(linhas)) {
     throw new Error(`${connector}: nenhuma lista na resposta (chaves: ${Object.keys(corpo).join(', ')})`)
   }
-  // CRÍTICO: a REST IGNORA o parâmetro `accounts`. Sem o filtro abaixo a
-  // resposta traz todas as contas do workspace do Windsor — 61 no Instagram,
-  // 56 no Facebook — e somá-las publicaria o crescimento dos outros clientes
-  // como se fosse o da Tainá. Conferido em 2026-10-15: para 13/10 a conta dela
-  // marca 381 seguidores e a soma de todas dá 2.960.
-  // Por isso `account_id` é pedido em toda extração e linha sem ele é erro:
-  // deixar passar faria o bug voltar calado.
+  // O filtro abaixo fica mesmo com `select_accounts` funcionando: é a rede de
+  // segurança contra o parâmetro voltar a ser ignorado. Quando isso aconteceu,
+  // a resposta trazia todas as contas do workspace — 61 no Instagram, 56 no
+  // Facebook — e somá-las publicaria o crescimento dos outros clientes como se
+  // fosse o da Tainá (em 13/10 a conta dela marcava 381 seguidores; a soma de
+  // todas dava 2.960). `account_id` é pedido em toda extração e linha sem ele
+  // é erro: deixar passar faria o bug voltar calado.
   const semConta = linhas.filter((l) => !l.account_id).length
   if (semConta) {
     throw new Error(
